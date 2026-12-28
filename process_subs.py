@@ -195,13 +195,20 @@ def build_xray_outbound(uri: str):
         tls = c.get("tls", "")
         stream = {"network": net}
         if tls == "tls":
+            sni = c.get("sni") or c.get("host") or c.get("add")
             stream["security"] = "tls"
-            stream["tlsSettings"] = {"serverName": c.get("sni") or c.get("host") or c.get("add"), "allowInsecure": True}
+            stream["tlsSettings"] = {"serverName": sni, "verifyPeerCertByName": sni}
         if net == "ws":
             stream["wsSettings"] = {"path": c.get("path", "/"), "headers": {"Host": c.get("host", "")}}
         return {
             "protocol": "vmess",
-            "settings": {"vnext": [{"address": c["add"], "port": int(c["port"]), "users": [{"id": c["id"], "alterId": int(c.get("aid", 0)), "security": "auto"}]}]},
+            "settings": {
+                "address": c["add"],
+                "port": int(c["port"]),
+                "id": c["id"],
+                "alterId": int(c.get("aid", 0)),
+                "security": "auto"
+            },
             "streamSettings": stream
         }
 
@@ -213,7 +220,12 @@ def build_xray_outbound(uri: str):
         method, password = userinfo.split(":", 1)
         return {
             "protocol": "shadowsocks",
-            "settings": {"servers": [{"address": parsed.hostname, "port": parsed.port, "method": method, "password": password}]}
+            "settings": {
+                "address": parsed.hostname,
+                "port": parsed.port,
+                "method": method,
+                "password": password
+            }
         }
 
     qs = {k: v[0] for k, v in parse_qs(parsed.query).items()}
@@ -222,9 +234,10 @@ def build_xray_outbound(uri: str):
 
     stream = {"network": net, "security": sec}
     if sec == "tls":
+        sni = qs.get("sni", parsed.hostname)
         stream["tlsSettings"] = {
-            "serverName": qs.get("sni", parsed.hostname),
-            "allowInsecure": True,
+            "serverName": sni,
+            "verifyPeerCertByName": sni,
             "fingerprint": qs.get("fp", "chrome")
         }
     elif sec == "reality":
@@ -244,19 +257,28 @@ def build_xray_outbound(uri: str):
         stream["xhttpSettings"] = {"path": qs.get("path", "/"), "host": qs.get("host", ""), "mode": qs.get("mode", "auto")}
 
     if scheme == "vless":
-        user_obj = {"id": parsed.username, "encryption": qs.get("encryption", "none")}
+        settings = {
+            "address": parsed.hostname,
+            "port": parsed.port,
+            "id": parsed.username,
+            "encryption": qs.get("encryption", "none")
+        }
         if qs.get("flow"):
-            user_obj["flow"] = qs["flow"]
+            settings["flow"] = qs["flow"]
         return {
             "protocol": "vless",
-            "settings": {"vnext": [{"address": parsed.hostname, "port": parsed.port, "users": [user_obj]}]},
+            "settings": settings,
             "streamSettings": stream
         }
 
     if scheme == "trojan":
         return {
             "protocol": "trojan",
-            "settings": {"servers": [{"address": parsed.hostname, "port": parsed.port, "password": unquote(parsed.username)}]},
+            "settings": {
+                "address": parsed.hostname,
+                "port": parsed.port,
+                "password": unquote(parsed.username)
+            },
             "streamSettings": stream
         }
 
@@ -326,7 +348,6 @@ async def test_node_with_xray(h, node, local_port):
                 msg = (out + b"\n" + err).decode("utf-8", errors="ignore").strip()
                 print(f"DEBUG XRAY CRASH (code {proc.returncode}): {msg}", flush=True)
             return False, None, 0
-
 
         proxy_url = f"http://127.0.0.1:{local_port}"
         timeout = aiohttp.ClientTimeout(total=7)
