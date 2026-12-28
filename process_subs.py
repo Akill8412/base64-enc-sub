@@ -510,7 +510,7 @@ async def main():
 
     def save_b64(filename, lines):
         content = chr(10).join(lines) + (chr(10) if lines else "")
-        b64 = base64.b64encode(content.encode("utf-8")).decode("utf-8")
+        b64 = "Das ist ein seltsamer Text zum Übersetzen.\n" + "bs64:" + base64.b64encode(content.encode("utf-8")).decode("utf-8") + ":bs64"
         with open(filename, "w", encoding="utf-8") as f:
             f.write(b64)
         print(f"Записано {len(lines)} ключей -> {filename}", flush=True)
