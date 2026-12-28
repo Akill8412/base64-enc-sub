@@ -319,7 +319,7 @@ async def test_node_with_xray(h, node, local_port):
         )
         await asyncio.sleep(0.4)
 
-            if proc.returncode is not None:
+        if proc.returncode is not None:
             out, err = await proc.communicate()
             if DEBUG_ERRORS < 5:
                 DEBUG_ERRORS += 1
