@@ -289,6 +289,10 @@ async def resolve_and_tcp_check(host: str, port: int, timeout: float = 2.5):
 
 async def test_node_with_xray(node_hash: str, node: dict, local_port: int):
     outbound = build_xray_outbound(node["uri"])
+    except Exception:
+        return False, "", 0.0
+    if not outbound:
+        return False, "", 0.0
     if not outbound:
         return False, None, 0
 
