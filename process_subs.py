@@ -16,16 +16,18 @@ XRAY_BIN = os.environ.get("XRAY_PATH", "./xray")
 DB_FILE = "pool_db.json"
 CIDR_FILE = "whitelist_cidr.txt"
 
-ALLOWED_SCHEMES = ("vless://", "trojan://", "vmess://", "ss://") #ss:// иногда может не работать
+ALLOWED_SCHEMES = ("vless://", "trojan://", "vmess://", "ss://")
 MAX_FAILS = 3          # Сколько циклов подряд прощаем падение ключа перед удалением
 CONCURRENCY = 50       # Сколько параллельных процессов Xray запускать
-MIN_SPEED_KBPS = 10   # Минимальная скорость скачивания тестового куска (КБ/с)
+MIN_SPEED_KBPS = 10    # Минимальная скорость скачивания тестового куска (КБ/с)
+
+DEBUG_ERRORS = 0
 
 
 def load_cidrs(filepath):
     networks = []
     if not os.path.exists(filepath):
-        print(f"WARNING: {filepath} не найден, белый фильтр будет пустым.")
+        print(f"WARNING: {filepath} не найден, белый фильтр будет пустым.", flush=True)
         return networks
     with open(filepath, "r", encoding="utf-8") as f:
         for line in f:
@@ -35,8 +37,8 @@ def load_cidrs(filepath):
             try:
                 networks.append(ipaddress.ip_network(line, strict=False))
             except ValueError as e:
-                print(f"Ошибка в CIDR '{line}': {e}")
-    print(f"Загружено {len(networks)} белых подсетей из {filepath}")
+                print(f"Ошибка в CIDR '{line}': {e}", flush=True)
+    print(f"Загружено {len(networks)} белых подсетей из {filepath}", flush=True)
     return networks
 
 
@@ -173,10 +175,10 @@ def fetch_all_sources():
                             count += 1
                         elif name not in fetched[h]["sources"]:
                             fetched[h]["sources"].append(name)
-                print(f"OK [{name}]: добавлено {count} уникальных узлов")
+                print(f"OK [{name}]: добавлено {count} уникальных узлов", flush=True)
                 break
             except Exception as e:
-                print(f"WARNING [{name}] попытка {attempt+1}: {e}")
+                print(f"WARNING [{name}] попытка {attempt+1}: {e}", flush=True)
                 time.sleep(2)
     return fetched
 
@@ -288,15 +290,19 @@ async def resolve_and_tcp_check(host: str, port: int, timeout: float = 2.5):
 
 
 async def test_node_with_xray(h, node, local_port):
+    global DEBUG_ERRORS
     try:
         outbound = build_xray_outbound(node["uri"])
-    except:
+    except Exception as e:
+        if DEBUG_ERRORS < 5:
+            DEBUG_ERRORS += 1
+            print(f"DEBUG BUILD ERR: {e} | {node['uri'][:60]}", flush=True)
         return False, "", 0.0
     if not outbound:
         return False, "", 0.0
 
     config = {
-        "log": {"loglevel": "none"},
+        "log": {"loglevel": "error"},
         "inbounds": [{"port": local_port, "listen": "127.0.0.1", "protocol": "http"}],
         "outbounds": [outbound]
     }
@@ -308,15 +314,23 @@ async def test_node_with_xray(h, node, local_port):
     try:
         proc = await asyncio.create_subprocess_exec(
             XRAY_BIN, "run", "-c", cfg_path,
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE
         )
-        await asyncio.sleep(0.35)
+        await asyncio.sleep(0.4)
+
+        if proc.returncode is not None:
+            _, err = await proc.communicate()
+            if DEBUG_ERRORS < 5:
+                DEBUG_ERRORS += 1
+                print(f"DEBUG XRAY CRASH: {err.decode('utf-8', errors='ignore').strip()}", flush=True)
+            return False, None, 0
 
         proxy_url = f"http://127.0.0.1:{local_port}"
         timeout = aiohttp.ClientTimeout(total=7)
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            trace_url = "https://" + "cloudflare.com/cdn-cgi/trace"
+        connector = aiohttp.TCPConnector(ssl=False)
+        async with aiohttp.ClientSession(timeout=timeout, connector=connector) as session:
+            trace_url = "https://cloudflare.com/cdn-cgi/trace"
             async with session.get(trace_url, proxy=proxy_url) as resp:
                 if resp.status != 200:
                     return False, None, 0
@@ -325,16 +339,21 @@ async def test_node_with_xray(h, node, local_port):
                 exit_loc = loc_match.group(1) if loc_match else "??"
 
             t0 = time.monotonic()
-            speed_url = "https://" + "speed.cloudflare.com/__down?bytes=250000"
+            speed_url = "https://speed.cloudflare.com/__down?bytes=100000"
             async with session.get(speed_url, proxy=proxy_url) as resp:
+                if resp.status != 200:
+                    return False, exit_loc, 0
                 data = await resp.read()
                 elapsed = max(time.monotonic() - t0, 0.05)
                 speed_kbps = int((len(data) / 1024) / elapsed)
-                if len(data) < 200000 or speed_kbps < MIN_SPEED_KBPS:
+                if len(data) < 80000 or speed_kbps < MIN_SPEED_KBPS:
                     return False, exit_loc, speed_kbps
 
         return True, exit_loc, speed_kbps
-    except Exception:
+    except Exception as e:
+        if DEBUG_ERRORS < 5:
+            DEBUG_ERRORS += 1
+            print(f"DEBUG REQ ERR: {type(e).__name__}: {e}", flush=True)
         return False, None, 0
     finally:
         if proc:
@@ -355,9 +374,9 @@ async def main():
         try:
             with open(DB_FILE, "r", encoding="utf-8") as f:
                 db = json.load(f)
-            print(f"Загружено {len(db)} узлов из накопительной базы {DB_FILE}")
+            print(f"Загружено {len(db)} узлов из накопительной базы {DB_FILE}", flush=True)
         except Exception as e:
-            print(f"Ошибка чтения {DB_FILE}: {e}")
+            print(f"Ошибка чтения {DB_FILE}: {e}", flush=True)
 
     fresh = fetch_all_sources()
     for h, item in fresh.items():
@@ -377,7 +396,7 @@ async def main():
             db[h]["uri"] = item["uri"]
             db[h]["sources"] = list(set(db[h].get("sources", []) + item["sources"]))
 
-    print(f"Всего уникальных узлов для проверки: {len(db)}")
+    print(f"Всего уникальных узлов для проверки: {len(db)}", flush=True)
 
     sem_tcp = asyncio.Semaphore(100)
     async def tcp_task(h, node):
@@ -393,7 +412,7 @@ async def main():
         if ok:
             tcp_alive_hashes.append(h)
 
-    print(f"Прошли TCP-чек: {len(tcp_alive_hashes)} из {len(db)}")
+    print(f"Прошли TCP-чек: {len(tcp_alive_hashes)} из {len(db)}", flush=True)
 
     queue = asyncio.Queue()
     for h in tcp_alive_hashes:
@@ -415,7 +434,11 @@ async def main():
 
     workers = [asyncio.create_task(worker(i)) for i in range(CONCURRENCY)]
     await asyncio.gather(*workers)
-    print(f"Прошли реальный Xray-тест (> {MIN_SPEED_KBPS} КБ/с): {len(xray_passed)}")
+    print(f"Прошли реальный Xray-тест (> {MIN_SPEED_KBPS} КБ/с): {len(xray_passed)}", flush=True)
+
+    if not xray_passed:
+        print("CRITICAL: 0 узлов прошли Xray-тест! Отменяем перезапись базы и файлов.", flush=True)
+        return
 
     updated_db = {}
     for h, node in db.items():
@@ -434,7 +457,7 @@ async def main():
 
     with open(DB_FILE, "w", encoding="utf-8") as f:
         json.dump(updated_db, f, ensure_ascii=False, indent=2)
-    print(f"Сохранено в накопительную базу: {len(updated_db)} узлов")
+    print(f"Сохранено в накопительную базу: {len(updated_db)} узлов", flush=True)
 
     alive_nodes = [n for h, n in updated_db.items() if h in xray_passed]
     alive_nodes.sort(key=lambda x: (x["uptime"], x["speed_kbps"]), reverse=True)
@@ -463,13 +486,11 @@ async def main():
             unverified_wl_lines.append(f"{n['uri']}#{quote(tag)}")
 
     def save_b64(filename, lines):
-        # Добавляем явный завершающий перенос строки внутри кодируемого текста
-        # чтобы v2rayNG корректно разделял профили после декодирования Base64
         content = chr(10).join(lines) + (chr(10) if lines else "")
         b64 = base64.b64encode(content.encode("utf-8")).decode("utf-8")
         with open(filename, "w", encoding="utf-8") as f:
             f.write(b64)
-        print(f"Записано {len(lines)} ключей -> {filename}")
+        print(f"Записано {len(lines)} ключей -> {filename}", flush=True)
 
     save_b64("whitelist.txt", whitelist_lines)
     save_b64("all_alive.txt", all_alive_lines)
