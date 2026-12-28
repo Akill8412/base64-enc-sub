@@ -319,12 +319,14 @@ async def test_node_with_xray(h, node, local_port):
         )
         await asyncio.sleep(0.4)
 
-        if proc.returncode is not None:
-            _, err = await proc.communicate()
+            if proc.returncode is not None:
+            out, err = await proc.communicate()
             if DEBUG_ERRORS < 5:
                 DEBUG_ERRORS += 1
-                print(f"DEBUG XRAY CRASH: {err.decode('utf-8', errors='ignore').strip()}", flush=True)
+                msg = (out + b"\n" + err).decode("utf-8", errors="ignore").strip()
+                print(f"DEBUG XRAY CRASH (code {proc.returncode}): {msg}", flush=True)
             return False, None, 0
+
 
         proxy_url = f"http://127.0.0.1:{local_port}"
         timeout = aiohttp.ClientTimeout(total=7)
