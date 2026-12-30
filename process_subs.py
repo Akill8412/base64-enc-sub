@@ -18,7 +18,7 @@ CIDR_FILE = "whitelist_cidr.txt"
 
 ALLOWED_SCHEMES = ("vless://", "trojan://", "vmess://", "ss://")
 MAX_FAILS = 3          # Сколько циклов подряд прощаем падение ключа перед удалением
-CONCURRENCY = 50       # Сколько параллельных процессов Xray запускать
+CONCURRENCY = 500       # Сколько параллельных процессов Xray запускать
 MIN_SPEED_KBPS = 10    # Минимальная скорость скачивания тестового куска (КБ/с)
 
 DEBUG_ERRORS = 0
